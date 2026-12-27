@@ -1,10 +1,5 @@
-name: OrangeFox
 
-# Credits to:
-# https://github.com/TeamWin
-# https://gitlab.com/OrangeFox
-# https://github.com/azwhikaru for Recovery Builder Template
-# And all Contributors in every repositories I used
+name: OrangeFox Recovery
 
 on:
   workflow_dispatch:
@@ -15,136 +10,194 @@ on:
         default: '12.1'
         type: choice
         options:
-        - 12.1
-        - 11.0
+          - '12.1'
+          - '11.0'
+
       DEVICE_TREE:
         description: 'OrangeFox Device Tree'
         required: true
-        default: 'https://github.com/jhonneiber/device_infinix_X6831'
+        default: 'https://github.com/Sorcerer-0/device_infinix_X6831'
+
       DEVICE_TREE_BRANCH:
-        description: 'OrangeFox Device Tree Branch'
+        description: 'Device Tree Branch'
         required: true
         default: '12.1'
+
       DEVICE_PATH:
-        description: 'Specify your Device Path'
+        description: 'Device Path'
         required: true
         default: 'device/infinix/X6831'
+
       DEVICE_NAME:
-        description: 'Specify your Device Codename'
+        description: 'Device Codename'
         required: true
         default: 'X6831'
+
       BUILD_TARGET:
-        description: 'Specify your Build Target'
+        description: 'Build Target'
         required: true
         default: 'boot'
         type: choice
         options:
-        - boot
-        - recovery
-        - vendorboot
+          - boot
+          - recovery
+          - vendorboot
+
+permissions:
+  contents: write
 
 jobs:
   build:
-    name: Build OFR by ${{ github.actor }}
+    name: Build OrangeFox for X6831
     runs-on: ubuntu-latest
+
     if: github.event.repository.owner.id == github.event.sender.id
+
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-    permissions:
-      contents: write
+
     steps:
-    - name: Checkout
-      uses: actions/checkout@v3
-              
-    - name: Clean-up
-      uses: rokibhasansagar/slimhub_actions@main
+      - name: Checkout
+        uses: actions/checkout@v4
 
-    - name: Swap Space
-      uses: pierotofy/set-swap-space@master
-      with:
-        swap-size-gb: 12
-      
-    - name: Build Environment
-      run: |
-        sudo apt install aria2 -y
-        rm -rf scripts || true
-        git clone https://gitlab.com/OrangeFox/misc/scripts.git -b master --depth 1
-        cd scripts
-        sudo bash setup/android_build_env.sh
-      
-    - name: Set-up Manifest
-      if: github.event.inputs.MANIFEST_BRANCH == '11.0' || github.event.inputs.MANIFEST_BRANCH == '12.1'
-      run: |
-        mkdir -p ${GITHUB_WORKSPACE}/OrangeFox
-        cd ${GITHUB_WORKSPACE}/OrangeFox
-        git config --global user.name "Jhonneiber18"
-        git config --global user.email "jhonneiber18@gmail.com"
-        git clone https://gitlab.com/OrangeFox/sync.git -b master
-        cd sync
-        ./orangefox_sync.sh --branch ${{ github.event.inputs.MANIFEST_BRANCH }} --path ${GITHUB_WORKSPACE}/OrangeFox/fox_${{ github.event.inputs.MANIFEST_BRANCH }}
+      - name: Clean-up
+        uses: rokibhasansagar/slimhub_actions@main
 
-    - name: Clone Device Tree
-      run: |
-        cd ${GITHUB_WORKSPACE}/OrangeFox/fox_${{ github.event.inputs.MANIFEST_BRANCH }}
-        git clone ${{ github.event.inputs.DEVICE_TREE }} -b ${{ github.event.inputs.DEVICE_TREE_BRANCH }} ./${{ github.event.inputs.DEVICE_PATH }}
-        cd ${{ github.event.inputs.DEVICE_PATH }}
-        echo "COMMIT_ID=$(git rev-parse HEAD)" >> $GITHUB_ENV
+      - name: Swap Space
+        uses: pierotofy/set-swap-space@master
+        with:
+          swap-size-gb: 12
 
-    - name: Building OrangeFox
-      run: |
-        cd ${GITHUB_WORKSPACE}/OrangeFox/fox_${{ github.event.inputs.MANIFEST_BRANCH }}
-        set +e
-        source build/envsetup.sh
-        export ALLOW_MISSING_DEPENDENCIES=true
-        export OF_USE_LZMA_COMPRESSION=1
-        export OF_DISABLE_MIUI_SPECIFIC_FEATURES=1
-        export OF_DONT_PATCH_ON_FRESH_INSTALLATION=1
-        export OF_NO_TREBLE_COMPATIBILITY_CHECK=1
-        export OF_NO_SPLASH_CHANGE=1
-        export OF_USE_MAGISKBOOT=1
-        export OF_USE_MAGISKBOOT_FOR_ALL_PATCHES=1
-        export OF_DONT_KEEP_LOG_HISTORY=1
-        export OF_SKIP_MULTIUSER=1
-        export OF_ENABLE_LPTOOLS=1
-        export OF_DISABLE_DM_VERITY_FORCED_ENCRYPTION=1
-        export OF_SUPPORT_ALL_BLOCK_OTA_UPDATES=1
-        export OF_FIX_OTA_UPDATE_MANUAL_FLASHING=1
-        export OF_SCREEN_H=2460
-        export OF_STATUS_H=90
-        export OF_STATUS_INDENT_LEFT=48
-        export OF_STATUS_INDENT_RIGHT=48
-        export OF_ALLOW_DISABLE_NAVBAR=0
-        export OF_QUICK_BACKUP_LIST="/boot;/data;"
-        export OF_FLASHLIGHT_ENABLE=0
-        export OF_MAINTAINER="Jhonneiber18"
-        export FOX_VERSION="R12.1"
-        export FOX_BUILD_TYPE="Unofficial"
-        set -e
-        lunch fox_${{ github.event.inputs.DEVICE_NAME }}-eng || lunch twrp_${{ github.event.inputs.DEVICE_NAME }}-eng
-        make clean
-        mka adbd ${{ github.event.inputs.BUILD_TARGET }}image
+      - name: Build Environment
+        run: |
+          sudo apt update
+          sudo apt install aria2 -y
 
-    - name: Set Release Properties
-      run: |
-        echo "BUILD_DATE=$(TZ=Asia/Manila date +%Y%m%d)" >> $GITHUB_ENV
-        cd ${GITHUB_WORKSPACE}/OrangeFox/fox_${{ github.event.inputs.MANIFEST_BRANCH }}
-        echo "MD5_IMG=$(md5sum out/target/product/${{ github.event.inputs.DEVICE_NAME }}/OrangeFox*.img | cut -d ' ' -f 1)" >> $GITHUB_ENV
-        echo "MD5_ZIP=$(md5sum out/target/product/${{ github.event.inputs.DEVICE_NAME }}/OrangeFox*.zip | cut -d ' ' -f 1)" >> $GITHUB_ENV
+          git clone https://gitlab.com/OrangeFox/misc/scripts.git \
+            -b master --depth 1
 
-    - name: Upload to Release
-      uses: softprops/action-gh-release@v1
-      with:
-        files: |
-          OrangeFox/fox_${{ github.event.inputs.MANIFEST_BRANCH }}/out/target/product/${{ github.event.inputs.DEVICE_NAME }}/OrangeFox*.img
-          OrangeFox/fox_${{ github.event.inputs.MANIFEST_BRANCH }}/out/target/product/${{ github.event.inputs.DEVICE_NAME }}/OrangeFox*.zip
-        name: OrangeFox Recovery for ${{ github.event.inputs.DEVICE_NAME }} // ${{ env.BUILD_DATE }}
-        tag_name: ${{ github.run_id }}
-        body: |
-          ## OrangeFox Recovery Build - Unofficial
-          Build: fox_${{ github.event.inputs.MANIFEST_BRANCH }}
-          Device: [Device Tree/Branch](${{ github.event.inputs.DEVICE_TREE }}/tree/${{ github.event.inputs.DEVICE_TREE_BRANCH }})
-          Commit: Most recent [commit](${{ github.event.inputs.DEVICE_TREE }}/commit/${{ env.COMMIT_ID }}) during building.
-          ## MD5SUM
-          * ${{ env.MD5_IMG }} for IMG file.
-          * ${{ env.MD5_ZIP }} for ZIP file.
+          cd scripts
+          sudo bash setup/android_build_env.sh
 
+      - name: Set-up OrangeFox Manifest
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/OrangeFox"
+          cd "$GITHUB_WORKSPACE/OrangeFox"
+
+          git config --global user.name "OrangeFox Builder"
+          git config --global user.email "actions@github.com"
+
+          git clone https://gitlab.com/OrangeFox/sync.git \
+            -b master --depth 1
+
+          cd sync
+
+          ./orangefox_sync.sh \
+            --branch "${{ inputs.MANIFEST_BRANCH }}" \
+            --path "$GITHUB_WORKSPACE/OrangeFox/fox_${{ inputs.MANIFEST_BRANCH }}"
+
+      - name: Clone Device Tree
+        run: |
+          cd "$GITHUB_WORKSPACE/OrangeFox/fox_${{ inputs.MANIFEST_BRANCH }}"
+
+          git clone \
+            "${{ inputs.DEVICE_TREE }}" \
+            -b "${{ inputs.DEVICE_TREE_BRANCH }}" \
+            "${{ inputs.DEVICE_PATH }}"
+
+          cd "${{ inputs.DEVICE_PATH }}"
+
+          echo "COMMIT_ID=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+
+      - name: Build OrangeFox Recovery
+        run: |
+          cd "$GITHUB_WORKSPACE/OrangeFox/fox_${{ inputs.MANIFEST_BRANCH }}"
+
+          source build/envsetup.sh
+
+          export ALLOW_MISSING_DEPENDENCIES=true
+          export OF_USE_LZMA_COMPRESSION=1
+          export OF_DISABLE_MIUI_SPECIFIC_FEATURES=1
+          export OF_DONT_PATCH_ON_FRESH_INSTALLATION=1
+          export OF_NO_TREBLE_COMPATIBILITY_CHECK=1
+          export OF_NO_SPLASH_CHANGE=1
+          export OF_USE_MAGISKBOOT=1
+          export OF_USE_MAGISKBOOT_FOR_ALL_PATCHES=1
+          export OF_DONT_KEEP_LOG_HISTORY=1
+          export OF_SKIP_MULTIUSER=1
+          export OF_ENABLE_LPTOOLS=1
+          export OF_DISABLE_DM_VERITY_FORCED_ENCRYPTION=1
+          export OF_SUPPORT_ALL_BLOCK_OTA_UPDATES=1
+          export OF_FIX_OTA_UPDATE_MANUAL_FLASHING=1
+
+          export OF_SCREEN_H=2460
+          export OF_STATUS_H=90
+          export OF_STATUS_INDENT_LEFT=48
+          export OF_STATUS_INDENT_RIGHT=48
+          export OF_ALLOW_DISABLE_NAVBAR=0
+          export OF_QUICK_BACKUP_LIST="/boot;/data;"
+          export OF_FLASHLIGHT_ENABLE=0
+
+          export OF_MAINTAINER="Sorcerer-0"
+          export FOX_VERSION="R12.1"
+          export FOX_BUILD_TYPE="Unofficial"
+
+          lunch fox_${{ inputs.DEVICE_NAME }}-eng || \
+            lunch twrp_${{ inputs.DEVICE_NAME }}-eng
+
+          make clean
+
+          mka adbd ${{ inputs.BUILD_TARGET }}image
+
+      - name: Prepare Release Files
+        id: release
+        run: |
+          cd "$GITHUB_WORKSPACE/OrangeFox/fox_${{ inputs.MANIFEST_BRANCH }}/out/target/product/${{ inputs.DEVICE_NAME }}"
+
+          mkdir -p "$GITHUB_WORKSPACE/release"
+
+          find . -maxdepth 1 -type f \
+            \( -name 'OrangeFox*.img' -o -name 'OrangeFox*.zip' \) \
+            -exec cp {} "$GITHUB_WORKSPACE/release/" \;
+
+          if [ -z "$(ls -A "$GITHUB_WORKSPACE/release")" ]; then
+            echo "No OrangeFox release files found!"
+            exit 1
+          fi
+
+          cd "$GITHUB_WORKSPACE/release"
+
+          echo "BUILD_DATE=$(TZ=Asia/Dhaka date +%Y%m%d-%H%M)" >> "$GITHUB_ENV"
+
+          {
+            echo "## OrangeFox Recovery - Unofficial"
+            echo ""
+            echo "- Device: X6831"
+            echo "- Manifest: fox_${{ inputs.MANIFEST_BRANCH }}"
+            echo "- Device Tree: ${{ inputs.DEVICE_TREE }}"
+            echo "- Branch: ${{ inputs.DEVICE_TREE_BRANCH }}"
+            echo "- Commit: ${{ env.COMMIT_ID }}"
+            echo ""
+            echo "## Checksums"
+            for file in *; do
+              md5sum "$file"
+            done
+          } > "$GITHUB_WORKSPACE/RELEASE_NOTES.md"
+
+      - name: Upload Build Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: OrangeFox-X6831-${{ github.run_number }}
+          path: release/*
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: OrangeFox R12.1 - X6831 - ${{ env.BUILD_DATE }}
+          tag_name: OrangeFox-X6831-${{ github.run_number }}
+          body_path: RELEASE_NOTES.md
+          files: release/*
+          fail_on_unmatched_files: true
+          make_latest: true
