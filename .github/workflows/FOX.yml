@@ -24,17 +24,17 @@ on:
         default: '12.1'
 
       DEVICE_PATH:
-        description: 'Device Path'
+        description: 'Specify your Device Path'
         required: true
         default: 'device/infinix/X6831'
 
       DEVICE_NAME:
-        description: 'Device Codename'
+        description: 'Specify your Device Codename'
         required: true
         default: 'X6831'
 
       BUILD_TARGET:
-        description: 'Build Target'
+        description: 'Specify your Build Target'
         required: true
         default: 'boot'
         type: choice
@@ -109,13 +109,14 @@ jobs:
 
           echo "COMMIT_ID=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
 
-      - name: Build OrangeFox Recovery
+      - name: Building OrangeFox
         run: |
           cd "$GITHUB_WORKSPACE/OrangeFox/fox_${{ inputs.MANIFEST_BRANCH }}"
 
           source build/envsetup.sh
 
           export ALLOW_MISSING_DEPENDENCIES=true
+
           export OF_USE_LZMA_COMPRESSION=1
           export OF_DISABLE_MIUI_SPECIFIC_FEATURES=1
           export OF_DONT_PATCH_ON_FRESH_INSTALLATION=1
@@ -139,7 +140,7 @@ jobs:
           export OF_FLASHLIGHT_ENABLE=0
 
           export OF_MAINTAINER="Sorcerer-0"
-          export FOX_VERSION="R12.1"
+          export FOX_MAINTAINER_PATCH_VERSION="1"
           export FOX_BUILD_TYPE="Unofficial"
 
           lunch fox_${{ inputs.DEVICE_NAME }}-eng || \
@@ -150,18 +151,19 @@ jobs:
           mka adbd ${{ inputs.BUILD_TARGET }}image
 
       - name: Prepare Release Files
-        id: release
         run: |
-          cd "$GITHUB_WORKSPACE/OrangeFox/fox_${{ inputs.MANIFEST_BRANCH }}/out/target/product/${{ inputs.DEVICE_NAME }}"
+          BUILD_DIR="$GITHUB_WORKSPACE/OrangeFox/fox_${{ inputs.MANIFEST_BRANCH }}/out/target/product/${{ inputs.DEVICE_NAME }}"
 
           mkdir -p "$GITHUB_WORKSPACE/release"
 
-          find . -maxdepth 1 -type f \
+          find "$BUILD_DIR" -maxdepth 1 -type f \
             \( -name 'OrangeFox*.img' -o -name 'OrangeFox*.zip' \) \
             -exec cp {} "$GITHUB_WORKSPACE/release/" \;
 
           if [ -z "$(ls -A "$GITHUB_WORKSPACE/release")" ]; then
-            echo "No OrangeFox release files found!"
+            echo "ERROR: No OrangeFox image or zip found!"
+            echo "Build output:"
+            ls -lah "$BUILD_DIR"
             exit 1
           fi
 
@@ -169,20 +171,18 @@ jobs:
 
           echo "BUILD_DATE=$(TZ=Asia/Dhaka date +%Y%m%d-%H%M)" >> "$GITHUB_ENV"
 
-          {
-            echo "## OrangeFox Recovery - Unofficial"
-            echo ""
-            echo "- Device: X6831"
-            echo "- Manifest: fox_${{ inputs.MANIFEST_BRANCH }}"
-            echo "- Device Tree: ${{ inputs.DEVICE_TREE }}"
-            echo "- Branch: ${{ inputs.DEVICE_TREE_BRANCH }}"
-            echo "- Commit: ${{ env.COMMIT_ID }}"
-            echo ""
-            echo "## Checksums"
-            for file in *; do
-              md5sum "$file"
-            done
-          } > "$GITHUB_WORKSPACE/RELEASE_NOTES.md"
+          echo "## OrangeFox Recovery - Unofficial" > "$GITHUB_WORKSPACE/RELEASE_NOTES.md"
+          echo "" >> "$GITHUB_WORKSPACE/RELEASE_NOTES.md"
+          echo "- Device: X6831" >> "$GITHUB_WORKSPACE/RELEASE_NOTES.md"
+          echo "- Manifest: fox_${{ inputs.MANIFEST_BRANCH }}" >> "$GITHUB_WORKSPACE/RELEASE_NOTES.md"
+          echo "- Device Tree Branch: ${{ inputs.DEVICE_TREE_BRANCH }}" >> "$GITHUB_WORKSPACE/RELEASE_NOTES.md"
+          echo "- Device Tree Commit: ${{ env.COMMIT_ID }}" >> "$GITHUB_WORKSPACE/RELEASE_NOTES.md"
+          echo "" >> "$GITHUB_WORKSPACE/RELEASE_NOTES.md"
+          echo "## MD5 Checksums" >> "$GITHUB_WORKSPACE/RELEASE_NOTES.md"
+
+          for file in *; do
+            md5sum "$file" >> "$GITHUB_WORKSPACE/RELEASE_NOTES.md"
+          done
 
       - name: Upload Build Artifacts
         uses: actions/upload-artifact@v4
