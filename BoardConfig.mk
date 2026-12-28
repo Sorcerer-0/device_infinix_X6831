@@ -210,5 +210,5 @@ ifeq ($(TW_RO_BUILD),)
     OF_ALLOW_DISABLE_NAVBAR := 0
     OF_QUICK_BACKUP_LIST := "/boot;/data;"
     OF_FLASHLIGHT_ENABLE := 0
-    OF_MAINTAINER := Jhonneiber18
+    OF_MAINTAINER := Sorcerer-0
 endif

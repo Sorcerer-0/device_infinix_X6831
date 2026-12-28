@@ -51,8 +51,7 @@ PRODUCT_SHIPPING_API_LEVEL := 32
 # Health HAL
 PRODUCT_PACKAGES += \
     android.hardware.health@2.1-impl \
-    android.hardware.health@2.1-service \
-    #libhealthd.$(PRODUCT_PLATFORM)
+    android.hardware.health@2.1-service
 
 # Boot Control HAL
 PRODUCT_PACKAGES += \

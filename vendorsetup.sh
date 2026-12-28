@@ -44,6 +44,6 @@ export OF_QUICK_BACKUP_LIST="/boot;/data;"
 export OF_FLASHLIGHT_ENABLE=0
 
 # Maintainer & Version
-export OF_MAINTAINER="Jhonneiber18"
-export FOX_VERSION="R12.1"
+export OF_MAINTAINER="Sorcerer-0"
+export FOX_MAINTAINER_PATCH_VERSION="1"
 export FOX_BUILD_TYPE="Unofficial"
