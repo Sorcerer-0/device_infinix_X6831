@@ -86,12 +86,16 @@ jobs:
             device/infinix/X6831
 
       - name: Build OrangeFox boot image
+        shell: bash {0}
         run: |
           cd "$HOME/work/fox_${{ inputs.MANIFEST_BRANCH }}"
 
           export FOX_BUILD_DEVICE=X6831
           export FOX_AB_DEVICE=1
+          export FOX_VIRTUAL_AB_DEVICE=1
           export FOX_VANILLA_BUILD=1
+          export OF_FORCE_PREBUILT_KERNEL=1
+          export OF_DEFAULT_KEYMASTER_VERSION=4.1
 
           export OF_MAINTAINER="Sorcerer-0"
           export FOX_MAINTAINER_PATCH_VERSION="1"
@@ -100,12 +104,9 @@ jobs:
           export LC_ALL="C"
 
           source build/envsetup.sh
-
-          lunch fox_X6831-eng
-
-          make clean
-
-          mka adbd bootimage
+          lunch twrp_X6831-eng || exit 1
+          make clean || exit 1
+          mka adbd bootimage || exit 1
 
       - name: Check build output
         run: |
