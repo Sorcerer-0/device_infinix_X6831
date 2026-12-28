@@ -1,0 +1,162 @@
+diff --git a/.github/workflows/FOX.yml b/.github/workflows/FOX.yml
+index 1c02674..a5ed7e0 100644
+--- a/.github/workflows/FOX.yml
++++ b/.github/workflows/FOX.yml
+@@ -28,13 +28,10 @@ jobs:
+       - name: Free disk space
+         uses: rokibhasansagar/slimhub_actions@main
+ 
+-      - name: Create swap
+-        run: |
+-          sudo fallocate -l 12G /swapfile
+-          sudo chmod 600 /swapfile
+-          sudo mkswap /swapfile
+-          sudo swapon /swapfile
+-          free -h
++      - name: Set Swap Space
++        uses: pierotofy/set-swap-space@master
++        with:
++          swap-size-gb: 12
+ 
+       - name: Install build dependencies
+         run: |
+@@ -52,13 +49,13 @@ jobs:
+ 
+       - name: Setup OrangeFox build environment
+         run: |
+-          rm -rf "$GITHUB_WORKSPACE/scripts"
++          rm -rf "$HOME/orangefox-scripts"
+ 
+           git clone https://gitlab.com/OrangeFox/misc/scripts.git \
+             -b master --depth 1 \
+-            "$GITHUB_WORKSPACE/scripts"
++            "$HOME/orangefox-scripts"
+ 
+-          cd "$GITHUB_WORKSPACE/scripts"
++          cd "$HOME/orangefox-scripts"
+           sudo bash setup/android_build_env.sh
+ 
+       - name: Sync OrangeFox source
+@@ -68,6 +65,7 @@ jobs:
+           mkdir -p "$HOME/work"
+           cd "$HOME/work"
+ 
++          rm -rf orangefox-sync
+           git clone https://gitlab.com/OrangeFox/sync.git \
+             -b master --depth 1 orangefox-sync
+ 
+@@ -81,6 +79,7 @@ jobs:
+         run: |
+           cd "$HOME/work/fox_${{ inputs.MANIFEST_BRANCH }}"
+ 
++          rm -rf device/infinix/X6831
+           git clone \
+             https://github.com/Sorcerer-0/device_infinix_X6831.git \
+             -b 12.1 \
+@@ -102,7 +101,7 @@ jobs:
+ 
+           source build/envsetup.sh
+ 
+-          lunch twrp_X6831-eng
++          lunch fox_X6831-eng
+ 
+           make clean
+ 
+@@ -117,22 +116,31 @@ jobs:
+ 
+           find "$OUTPUT_DIR" -maxdepth 1 \
+             -type f \
+-            \( -name "OrangeFox*.img" -o -name "OrangeFox*.zip" \) \
++            \( -name "OrangeFox*.img" -o -name "OrangeFox*.zip" -o -name "boot.img" \) \
+             -print
+ 
+-          if ! find "$OUTPUT_DIR" -maxdepth 1 \
+-            -type f -name "OrangeFox*.img" | grep -q .; then
+-            echo "ERROR: OrangeFox boot image not found!"
++          IMG_PATH=$(find "$OUTPUT_DIR" -maxdepth 1 \
++            -type f \( -name "OrangeFox*.img" -o -name "boot.img" \) | head -n 1)
++
++          if [ -z "$IMG_PATH" ]; then
++            echo "ERROR: OrangeFox/boot image not found!"
+             exit 1
+           fi
+ 
++          IMG_SIZE=$(stat -c%s "$IMG_PATH")
++          echo "Found image: $IMG_PATH ($IMG_SIZE bytes)"
++          if [ "$IMG_SIZE" -gt 33554432 ]; then
++            echo "WARNING: Image exceeds 32 MiB boot_a partition limit (33554432 bytes)!"
++          fi
++
+       - name: Upload build artifacts
+         uses: actions/upload-artifact@v4
+         with:
+           name: OrangeFox-X6831
+           path: |
+-            /home/runner/work/*/*/out/target/product/X6831/OrangeFox*.img
+-            /home/runner/work/*/*/out/target/product/X6831/OrangeFox*.zip
++            /home/runner/work/fox_${{ inputs.MANIFEST_BRANCH }}/out/target/product/X6831/OrangeFox*.img
++            /home/runner/work/fox_${{ inputs.MANIFEST_BRANCH }}/out/target/product/X6831/OrangeFox*.zip
++            /home/runner/work/fox_${{ inputs.MANIFEST_BRANCH }}/out/target/product/X6831/boot.img
+           if-no-files-found: warn
+           retention-days: 14
+ 
+@@ -148,7 +156,8 @@ jobs:
+             - Build target: bootimage
+             - Device tree: Sorcerer-0/device_infinix_X6831
+           files: |
+-            /home/runner/work/*/*/out/target/product/X6831/OrangeFox*.img
+-            /home/runner/work/*/*/out/target/product/X6831/OrangeFox*.zip
++            /home/runner/work/fox_${{ inputs.MANIFEST_BRANCH }}/out/target/product/X6831/OrangeFox*.img
++            /home/runner/work/fox_${{ inputs.MANIFEST_BRANCH }}/out/target/product/X6831/OrangeFox*.zip
++            /home/runner/work/fox_${{ inputs.MANIFEST_BRANCH }}/out/target/product/X6831/boot.img
+           fail_on_unmatched_files: false
+           make_latest: true
+diff --git a/BoardConfig.mk b/BoardConfig.mk
+index cf6ce35..df1371f 100644
+--- a/BoardConfig.mk
++++ b/BoardConfig.mk
+@@ -30,5 +30,5 @@ ifeq ($(TW_RO_BUILD),)
+     OF_ALLOW_DISABLE_NAVBAR := 0
+     OF_QUICK_BACKUP_LIST := "/boot;/data;"
+     OF_FLASHLIGHT_ENABLE := 0
+-    OF_MAINTAINER := Jhonneiber18
++    OF_MAINTAINER := Sorcerer-0
+ endif
+diff --git a/device.mk b/device.mk
+index 16abd8d..1aa70c5 100644
+--- a/device.mk
++++ b/device.mk
+@@ -51,8 +51,7 @@ PRODUCT_SHIPPING_API_LEVEL := 32
+ # Health HAL
+ PRODUCT_PACKAGES += \
+     android.hardware.health@2.1-impl \
+-    android.hardware.health@2.1-service \
+-    #libhealthd.$(PRODUCT_PLATFORM)
++    android.hardware.health@2.1-service
+ 
+ # Boot Control HAL
+ PRODUCT_PACKAGES += \
+@@ -92,8 +91,8 @@ PRODUCT_EXTRA_RECOVERY_KEYS += \
+ # Recovery modules
+ TARGET_RECOVERY_DEVICE_MODULES += \
+     libkeymaster4 \
+-    libkeymaster41 \
++    libkeymaster41
+ 
+ RECOVERY_LIBRARY_SOURCE_FILES += \
+     $(TARGET_OUT_SHARED_LIBRARIES)/libkeymaster4.so \
+-    $(TARGET_OUT_SHARED_LIBRARIES)/libkeymaster41.so \
++    $(TARGET_OUT_SHARED_LIBRARIES)/libkeymaster41.so
+diff --git a/vendorsetup.sh b/vendorsetup.sh
+index 3e625ae..e9e4cb6 100644
+--- a/vendorsetup.sh
++++ b/vendorsetup.sh
+@@ -44,6 +44,6 @@ export OF_QUICK_BACKUP_LIST="/boot;/data;"
+ export OF_FLASHLIGHT_ENABLE=0
+ 
+ # Maintainer & Version
+-export OF_MAINTAINER="Jhonneiber18"
+-export FOX_VERSION="R12.1"
++export OF_MAINTAINER="Sorcerer-0"
++export FOX_MAINTAINER_PATCH_VERSION="1"
+ export FOX_BUILD_TYPE="Unofficial"
