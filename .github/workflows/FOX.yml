@@ -12,7 +12,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 360
+    timeout-minutes: 90
     env:
       FOX_DIR: /home/runner/fox_12.1
       GH_TOKEN: ${{ github.token }}
@@ -59,7 +59,7 @@ jobs:
           source build/envsetup.sh
           source device/infinix/X6831/vendorsetup.sh
           lunch twrp_X6831-eng || exit 1
-          mka adbd bootimage 2>&1 | tee "$HOME/build.log"
+          mka -j3 adbd bootimage 2>&1 | tee "$HOME/build.log"
           exit ${PIPESTATUS[0]}
 
       - name: Check MTP and prepare boot image
