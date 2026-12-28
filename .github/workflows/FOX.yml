@@ -62,15 +62,13 @@ jobs:
           mka adbd bootimage 2>&1 | tee "$HOME/build.log"
           exit ${PIPESTATUS[0]}
 
-      - name: Repack with BlazeCore kernel and check MTP
+      - name: Check MTP and prepare boot image
         run: |
-          gh release download -R Sorcerer-0/BlazeCore_finaSu -p '*boot-TWRP.img' -O kernel-base.img
           cat > repack.py <<'PY'
           import glob, gzip, lzma, struct, os
           out = os.environ['FOX_DIR'] + '/out/target/product/X6831'
           src = (glob.glob(out + '/OrangeFox*.img') or [out + '/boot.img'])[0]
           up = lambda n: (n + 2047) // 2048 * 2048
-          pad = lambda b: b + bytes(up(len(b)) - len(b))
           u32 = lambda d, o: struct.unpack_from('<I', d, o)[0]
           def parts(d):
               assert d[:8] == b'ANDROID!' and u32(d, 36) == 2048 and u32(d, 40) == 2
@@ -78,7 +76,7 @@ jobs:
               ro = 2048 + up(ks)
               do = ro + up(rs)
               return d[2048:2048 + ks], d[ro:ro + rs], d[do:do + u32(d, 1648)]
-          fox, base = open(src, 'rb').read(), open('kernel-base.img', 'rb').read()
+          fox = open(src, 'rb').read()
           rd = parts(fox)[1]
           cpio = gzip.decompress(rd) if rd[:2] == b'\x1f\x8b' else lzma.decompress(rd)
           files, o = {}, 0
@@ -91,16 +89,10 @@ jobs:
           rec = files['system/bin/recovery']
           assert b'libtwrpmtp-ffs.so' in rec and b'TW_EXCLUDE_MTP := true' not in rec, 'MTP is NOT built in'
           print('MTP is built in')
-          kernel, _, dtb = parts(base)
-          ramdisk = lzma.compress(cpio, check=lzma.CHECK_CRC32)
-          head = bytearray(base[:2048])
-          struct.pack_into('<I', head, 16, len(ramdisk))
-          head[44:48] = fox[44:48]  # OS version / patch level from this build
-          img = bytes(head) + pad(kernel) + pad(ramdisk) + pad(dtb)
-          print('size', len(img))
-          assert len(img) <= 33554432, 'boot image is larger than the partition'
+          print('size', len(fox))
+          assert len(fox) <= 33554432, 'boot image is larger than the partition'
           name = 'OrangeFox-X6831-r%s-boot.img' % os.environ['GITHUB_RUN_NUMBER']
-          open(name, 'wb').write(img)
+          open(name, 'wb').write(fox)
           PY
           python3 repack.py
 
@@ -108,7 +100,7 @@ jobs:
         run: |
           gh release create "OrangeFox-X6831-$GITHUB_RUN_NUMBER" OrangeFox-X6831-r*.img \
             --target "$GITHUB_SHA" --prerelease --title "OrangeFox X6831 test $GITHUB_RUN_NUMBER" \
-            --notes "Test build, not yet tried on a phone. OrangeFox 12.1 with MTP built in, kernel from the latest BlazeCore_finaSu release."
+            --notes "Test build, not yet tried on a phone. OrangeFox 12.1 built from device tree with MTP check."
 
       - name: Upload log
         if: always()
