@@ -127,11 +127,37 @@ jobs:
             exit 1
           fi
 
-          IMG_SIZE=$(stat -c\%s "$IMG_PATH")
+          IMG_SIZE=$(stat -c%s "$IMG_PATH")
           echo "Found image: $IMG_PATH ($IMG_SIZE bytes)"
           if [ "$IMG_SIZE" -gt 33554432 ]; then
             echo "WARNING: Image exceeds 32 MiB boot_a partition limit (33554432 bytes)!"
           fi
 
       - name: Upload build artifacts
-        uses: actions/upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: OrangeFox-X6831
+          path: |
+            /home/runner/work/fox_${{ inputs.MANIFEST_BRANCH }}/out/target/product/X6831/OrangeFox*.img
+            /home/runner/work/fox_${{ inputs.MANIFEST_BRANCH }}/out/target/product/X6831/OrangeFox*.zip
+            /home/runner/work/fox_${{ inputs.MANIFEST_BRANCH }}/out/target/product/X6831/boot.img
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: OrangeFox-X6831-${{ github.run_number }}
+          name: OrangeFox X6831 Build ${{ github.run_number }}
+          body: |
+            OrangeFox Recovery build for Infinix Hot 30 (X6831).
+
+            - Branch: ${{ inputs.MANIFEST_BRANCH }}
+            - Build target: bootimage
+            - Device tree: Sorcerer-0/device_infinix_X6831
+          files: |
+            /home/runner/work/fox_${{ inputs.MANIFEST_BRANCH }}/out/target/product/X6831/OrangeFox*.img
+            /home/runner/work/fox_${{ inputs.MANIFEST_BRANCH }}/out/target/product/X6831/OrangeFox*.zip
+            /home/runner/work/fox_${{ inputs.MANIFEST_BRANCH }}/out/target/product/X6831/boot.img
+          fail_on_unmatched_files: false
+          make_latest: true
