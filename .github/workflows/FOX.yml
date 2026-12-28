@@ -2,162 +2,118 @@ name: Build OrangeFox X6831
 
 on:
   workflow_dispatch:
-    inputs:
-      MANIFEST_BRANCH:
-        description: "OrangeFox manifest branch"
-        required: true
-        default: "12.1"
-        type: choice
-        options:
-          - "12.1"
-          - "11.0"
+  push:
+    branches: [orangefox-update-to-v12]
+    paths: [.github/workflows/FOX.yml]
 
 permissions:
   contents: write
 
 jobs:
   build:
-    name: Build OrangeFox Boot Image
     runs-on: ubuntu-24.04
     timeout-minutes: 360
-
+    env:
+      FOX_DIR: /home/runner/fox_12.1
+      GH_TOKEN: ${{ github.token }}
     steps:
-      - name: Checkout workflow repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
       - name: Free disk space
         uses: rokibhasansagar/slimhub_actions@main
 
-      - name: Set Swap Space
+      - name: Swap
         uses: pierotofy/set-swap-space@master
         with:
           swap-size-gb: 12
 
-      - name: Install build dependencies
+      - name: Build environment
         run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            git-core gnupg flex bison build-essential \
-            zip curl zlib1g-dev gcc-multilib g++-multilib \
-            libc6-dev-i386 lib32ncurses-dev \
-            x11proto-core-dev libx11-dev lib32z1-dev \
-            libgl1-mesa-dev libxml2-utils xsltproc \
-            unzip fontconfig python3 python-is-python3 \
-            openjdk-17-jdk ccache rsync bc \
-            imagemagick libncurses5-dev libncursesw5-dev \
-            libssl-dev libelf-dev lz4 lzop
-
-      - name: Setup OrangeFox build environment
-        run: |
-          rm -rf "$HOME/orangefox-scripts"
-
-          git clone https://gitlab.com/OrangeFox/misc/scripts.git \
-            -b master --depth 1 \
-            "$HOME/orangefox-scripts"
-
-          cd "$HOME/orangefox-scripts"
+          git clone --depth 1 https://gitlab.com/OrangeFox/misc/scripts.git "$HOME/fox-scripts"
+          cd "$HOME/fox-scripts"
           sudo bash setup/android_build_env.sh
+          git config --global user.name builder
+          git config --global user.email builder@localhost
 
-      - name: Sync OrangeFox source
-        env:
-          MANIFEST_BRANCH: ${{ inputs.MANIFEST_BRANCH }}
+      - name: Sync OrangeFox 12.1
         run: |
-          mkdir -p "$HOME/work"
-          cd "$HOME/work"
+          git clone --depth 1 https://gitlab.com/OrangeFox/sync.git "$HOME/sync"
+          cd "$HOME/sync"
+          ./orangefox_sync.sh --branch 12.1 --path "$FOX_DIR"
+          echo "--- MTP switches in OrangeFox source ---"
+          grep -rn "TW_EXCLUDE_MTP" "$FOX_DIR/bootable/recovery" --include='*.mk' || true
+          df -h /
 
-          rm -rf orangefox-sync
-          git clone https://gitlab.com/OrangeFox/sync.git \
-            -b master --depth 1 orangefox-sync
-
-          cd orangefox-sync
-
-          bash orangefox_sync.sh \
-            --branch "$MANIFEST_BRANCH" \
-            --path "$HOME/work/fox_$MANIFEST_BRANCH"
-
-      - name: Clone X6831 device tree
+      - name: Add device tree
         run: |
-          cd "$HOME/work/fox_${{ inputs.MANIFEST_BRANCH }}"
+          mkdir -p "$FOX_DIR/device/infinix"
+          cp -a "$GITHUB_WORKSPACE" "$FOX_DIR/device/infinix/X6831"
 
-          rm -rf device/infinix/X6831
-          git clone \
-            https://github.com/Sorcerer-0/device_infinix_X6831.git \
-            -b 12.1 \
-            device/infinix/X6831
-
-      - name: Build OrangeFox boot image
-        shell: bash {0}
+      - name: Build
         run: |
-          cd "$HOME/work/fox_${{ inputs.MANIFEST_BRANCH }}"
-
-          export FOX_BUILD_DEVICE=X6831
-          export FOX_AB_DEVICE=1
-          export FOX_VIRTUAL_AB_DEVICE=1
-          export OF_FORCE_PREBUILT_KERNEL=1
-          export OF_DEFAULT_KEYMASTER_VERSION=4.1
-
-          export OF_MAINTAINER="Sorcerer-0"
-          export FOX_MAINTAINER_PATCH_VERSION="1"
-
-          export ALLOW_MISSING_DEPENDENCIES=true
-          export LC_ALL="C"
-
+          cd "$FOX_DIR"
+          export ALLOW_MISSING_DEPENDENCIES=true LC_ALL=C
+          export FOX_BUILD_DEVICE=X6831 FOX_AB_DEVICE=1 FOX_VIRTUAL_AB_DEVICE=1
+          export OF_FORCE_PREBUILT_KERNEL=1 OF_DEFAULT_KEYMASTER_VERSION=4.1
+          set +e
           source build/envsetup.sh
+          source device/infinix/X6831/vendorsetup.sh
           lunch twrp_X6831-eng || exit 1
-          make clean || exit 1
-          mka adbd bootimage || exit 1
+          mka adbd bootimage 2>&1 | tee "$HOME/build.log"
+          exit ${PIPESTATUS[0]}
 
-      - name: Check build output
+      - name: Repack with BlazeCore kernel and check MTP
         run: |
-          OUTPUT_DIR="$HOME/work/fox_${{ inputs.MANIFEST_BRANCH }}/out/target/product/X6831"
+          gh release download -R Sorcerer-0/BlazeCore_finaSu -p '*boot-TWRP.img' -O kernel-base.img
+          cat > repack.py <<'PY'
+          import glob, gzip, lzma, struct, os
+          out = os.environ['FOX_DIR'] + '/out/target/product/X6831'
+          src = (glob.glob(out + '/OrangeFox*.img') or [out + '/boot.img'])[0]
+          up = lambda n: (n + 2047) // 2048 * 2048
+          pad = lambda b: b + bytes(up(len(b)) - len(b))
+          u32 = lambda d, o: struct.unpack_from('<I', d, o)[0]
+          def parts(d):
+              assert d[:8] == b'ANDROID!' and u32(d, 36) == 2048 and u32(d, 40) == 2
+              ks, rs = u32(d, 8), u32(d, 16)
+              ro = 2048 + up(ks)
+              do = ro + up(rs)
+              return d[2048:2048 + ks], d[ro:ro + rs], d[do:do + u32(d, 1648)]
+          fox, base = open(src, 'rb').read(), open('kernel-base.img', 'rb').read()
+          rd = parts(fox)[1]
+          cpio = gzip.decompress(rd) if rd[:2] == b'\x1f\x8b' else lzma.decompress(rd)
+          files, o = {}, 0
+          while cpio[o:o + 6] == b'070701':
+              size, nlen = int(cpio[o + 54:o + 62], 16), int(cpio[o + 94:o + 102], 16)
+              name = cpio[o + 110:o + 110 + nlen - 1].decode()
+              data = (o + 110 + nlen + 3) & ~3
+              files[name] = cpio[data:data + size]
+              o = (data + size + 3) & ~3
+          rec = files['system/bin/recovery']
+          assert b'libtwrpmtp-ffs.so' in rec and b'TW_EXCLUDE_MTP := true' not in rec, 'MTP is NOT built in'
+          print('MTP is built in')
+          kernel, _, dtb = parts(base)
+          ramdisk = lzma.compress(cpio, check=lzma.CHECK_CRC32)
+          head = bytearray(base[:2048])
+          struct.pack_into('<I', head, 16, len(ramdisk))
+          head[44:48] = fox[44:48]  # OS version / patch level from this build
+          img = bytes(head) + pad(kernel) + pad(ramdisk) + pad(dtb)
+          print('size', len(img))
+          assert len(img) <= 33554432, 'boot image is larger than the partition'
+          name = 'OrangeFox-X6831-r%s-boot.img' % os.environ['GITHUB_RUN_NUMBER']
+          open(name, 'wb').write(img)
+          PY
+          python3 repack.py
 
-          echo "Build output:"
-          ls -lah "$OUTPUT_DIR"
+      - name: Publish release
+        run: |
+          gh release create "OrangeFox-X6831-$GITHUB_RUN_NUMBER" OrangeFox-X6831-r*.img \
+            --target "$GITHUB_SHA" --prerelease --title "OrangeFox X6831 test $GITHUB_RUN_NUMBER" \
+            --notes "Test build, not yet tried on a phone. OrangeFox 12.1 with MTP built in, kernel from the latest BlazeCore_finaSu release."
 
-          find "$OUTPUT_DIR" -maxdepth 1 \
-            -type f \
-            \( -name "OrangeFox*.img" -o -name "OrangeFox*.zip" -o -name "boot.img" \) \
-            -print
-
-          IMG_PATH=$(find "$OUTPUT_DIR" -maxdepth 1 \
-            -type f \( -name "OrangeFox*.img" -o -name "boot.img" \) | head -n 1)
-
-          if [ -z "$IMG_PATH" ]; then
-            echo "ERROR: OrangeFox/boot image not found!"
-            exit 1
-          fi
-
-          IMG_SIZE=$(stat -c%s "$IMG_PATH")
-          echo "Found image: $IMG_PATH ($IMG_SIZE bytes)"
-          if [ "$IMG_SIZE" -gt 33554432 ]; then
-            echo "WARNING: Image exceeds 32 MiB boot_a partition limit (33554432 bytes)!"
-          fi
-
-      - name: Upload build artifacts
+      - name: Upload log
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: OrangeFox-X6831
-          path: |
-            /home/runner/work/fox_${{ inputs.MANIFEST_BRANCH }}/out/target/product/X6831/OrangeFox*.img
-            /home/runner/work/fox_${{ inputs.MANIFEST_BRANCH }}/out/target/product/X6831/OrangeFox*.zip
-            /home/runner/work/fox_${{ inputs.MANIFEST_BRANCH }}/out/target/product/X6831/boot.img
-          if-no-files-found: warn
-          retention-days: 14
-
-      - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: OrangeFox-X6831-${{ github.run_number }}
-          name: OrangeFox X6831 Build ${{ github.run_number }}
-          body: |
-            OrangeFox Recovery build for Infinix Hot 30 (X6831).
-
-            - Branch: ${{ inputs.MANIFEST_BRANCH }}
-            - Build target: bootimage
-            - Device tree: Sorcerer-0/device_infinix_X6831
-          files: |
-            /home/runner/work/fox_${{ inputs.MANIFEST_BRANCH }}/out/target/product/X6831/OrangeFox*.img
-            /home/runner/work/fox_${{ inputs.MANIFEST_BRANCH }}/out/target/product/X6831/OrangeFox*.zip
-            /home/runner/work/fox_${{ inputs.MANIFEST_BRANCH }}/out/target/product/X6831/boot.img
-          fail_on_unmatched_files: false
-          make_latest: true
+          name: orangefox-log
+          path: /home/runner/build.log
+          if-no-files-found: ignore
