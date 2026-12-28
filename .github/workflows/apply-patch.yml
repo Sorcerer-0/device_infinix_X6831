@@ -1,0 +1,94 @@
+name: Apply Patch
+
+on:
+  workflow_dispatch:
+    inputs:
+      BRANCH:
+        description: "Target branch"
+        required: true
+        default: "12.1"
+        type: string
+      PATCH_FILE:
+        description: "Patch file path (or 'all' for all patches/*.patch)"
+        required: true
+        default: "patches/0001-fix-orangefox-build-and-tree.patch"
+        type: string
+      COMMIT_MESSAGE:
+        description: "Commit message"
+        required: false
+        default: "fix: apply OrangeFox build and device tree patches"
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    name: Apply Patch to Branch
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.BRANCH }}
+          fetch-depth: 0
+
+      - name: Configure git user
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Check and apply patch(es)
+        env:
+          PATCH_FILE: ${{ inputs.PATCH_FILE }}
+        run: |
+          set -euo pipefail
+
+          apply_one() {
+            local p="$1"
+            if [ ! -f "$p" ]; then
+              echo "ERROR: Patch file not found: $p"
+              exit 1
+            fi
+            echo "==> Checking: $p"
+            if git apply --check "$p"; then
+              git apply --whitespace=fix "$p"
+              echo "==> Applied: $p"
+            elif git apply --reverse --check "$p" 2>/dev/null; then
+              echo "==> Skipping (already applied): $p"
+            else
+              echo "ERROR: Patch failed to apply cleanly: $p"
+              exit 1
+            fi
+          }
+
+          if [ "$PATCH_FILE" = "all" ]; then
+            shopt -s nullglob
+            PATCHES=(patches/*.patch)
+            if [ ${#PATCHES[@]} -eq 0 ]; then
+              echo "ERROR: No .patch files found in patches/"
+              exit 1
+            fi
+            for p in "${PATCHES[@]}"; do
+              apply_one "$p"
+            done
+          else
+            apply_one "$PATCH_FILE"
+          fi
+
+      - name: Commit and push changes
+        env:
+          TARGET_BRANCH: ${{ inputs.BRANCH }}
+          COMMIT_MSG: ${{ inputs.COMMIT_MESSAGE }}
+        run: |
+          set -euo pipefail
+          if git diff --quiet && git diff --cached --quiet; then
+            echo "No changes to commit."
+            exit 0
+          fi
+
+          git status
+          git add -A
+          git commit -m "$COMMIT_MSG"
+          git push origin "HEAD:${TARGET_BRANCH}"
