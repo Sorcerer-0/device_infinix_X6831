@@ -28,13 +28,10 @@ jobs:
       - name: Free disk space
         uses: rokibhasansagar/slimhub_actions@main
 
-      - name: Create swap
-        run: |
-          sudo fallocate -l 12G /swapfile
-          sudo chmod 600 /swapfile
-          sudo mkswap /swapfile
-          sudo swapon /swapfile
-          free -h
+      - name: Set Swap Space
+        uses: pierotofy/set-swap-space@master
+        with:
+          swap-size-gb: 12
 
       - name: Install build dependencies
         run: |
@@ -52,13 +49,13 @@ jobs:
 
       - name: Setup OrangeFox build environment
         run: |
-          rm -rf "$GITHUB_WORKSPACE/scripts"
+          rm -rf "$HOME/orangefox-scripts"
 
           git clone https://gitlab.com/OrangeFox/misc/scripts.git \
             -b master --depth 1 \
-            "$GITHUB_WORKSPACE/scripts"
+            "$HOME/orangefox-scripts"
 
-          cd "$GITHUB_WORKSPACE/scripts"
+          cd "$HOME/orangefox-scripts"
           sudo bash setup/android_build_env.sh
 
       - name: Sync OrangeFox source
@@ -68,6 +65,7 @@ jobs:
           mkdir -p "$HOME/work"
           cd "$HOME/work"
 
+          rm -rf orangefox-sync
           git clone https://gitlab.com/OrangeFox/sync.git \
             -b master --depth 1 orangefox-sync
 
@@ -81,6 +79,7 @@ jobs:
         run: |
           cd "$HOME/work/fox_${{ inputs.MANIFEST_BRANCH }}"
 
+          rm -rf device/infinix/X6831
           git clone \
             https://github.com/Sorcerer-0/device_infinix_X6831.git \
             -b 12.1 \
@@ -102,7 +101,7 @@ jobs:
 
           source build/envsetup.sh
 
-          lunch twrp_X6831-eng
+          lunch fox_X6831-eng
 
           make clean
 
@@ -117,38 +116,22 @@ jobs:
 
           find "$OUTPUT_DIR" -maxdepth 1 \
             -type f \
-            \( -name "OrangeFox*.img" -o -name "OrangeFox*.zip" \) \
+            \( -name "OrangeFox*.img" -o -name "OrangeFox*.zip" -o -name "boot.img" \) \
             -print
 
-          if ! find "$OUTPUT_DIR" -maxdepth 1 \
-            -type f -name "OrangeFox*.img" | grep -q .; then
-            echo "ERROR: OrangeFox boot image not found!"
+          IMG_PATH=$(find "$OUTPUT_DIR" -maxdepth 1 \
+            -type f \( -name "OrangeFox*.img" -o -name "boot.img" \) | head -n 1)
+
+          if [ -z "$IMG_PATH" ]; then
+            echo "ERROR: OrangeFox/boot image not found!"
             exit 1
           fi
 
+          IMG_SIZE=$(stat -c\%s "$IMG_PATH")
+          echo "Found image: $IMG_PATH ($IMG_SIZE bytes)"
+          if [ "$IMG_SIZE" -gt 33554432 ]; then
+            echo "WARNING: Image exceeds 32 MiB boot_a partition limit (33554432 bytes)!"
+          fi
+
       - name: Upload build artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: OrangeFox-X6831
-          path: |
-            /home/runner/work/*/*/out/target/product/X6831/OrangeFox*.img
-            /home/runner/work/*/*/out/target/product/X6831/OrangeFox*.zip
-          if-no-files-found: warn
-          retention-days: 14
-
-      - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: OrangeFox-X6831-${{ github.run_number }}
-          name: OrangeFox X6831 Build ${{ github.run_number }}
-          body: |
-            OrangeFox Recovery build for Infinix Hot 30 (X6831).
-
-            - Branch: ${{ inputs.MANIFEST_BRANCH }}
-            - Build target: bootimage
-            - Device tree: Sorcerer-0/device_infinix_X6831
-          files: |
-            /home/runner/work/*/*/out/target/product/X6831/OrangeFox*.img
-            /home/runner/work/*/*/out/target/product/X6831/OrangeFox*.zip
-          fail_on_unmatched_files: false
-          make_latest: true
+        uses: actions/upload
